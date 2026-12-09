@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#101a20">
 <title>Airline Empire — Build your airline</title>
@@ -106,11 +106,17 @@ header{
 
 /* ---------- layout ---------- */
 main{flex:1;display:flex;flex-direction:column;min-height:0;position:relative}
-#mapwrap{position:relative;flex:1;min-width:0;overflow:hidden;background:#081216}
+#mapwrap{position:relative;flex:1;min-width:0;overflow:hidden;background:#081216;touch-action:none}
 /* the cached map layer: sized and drawn in JS, then moved by a CSS transform
    so panning and pinching cost the browser nothing in the canvas */
 canvas#cb{position:absolute;left:0;top:0;pointer-events:none;transform-origin:50% 50%;will-change:transform}
 canvas#c{position:relative;display:block;width:100%;height:100%;touch-action:none;cursor:grab}
+#dbgToggle{position:absolute;left:8px;bottom:8px;width:34px;height:22px;border-radius:6px;background:#0d1a20cc;border:1px solid var(--seam2);color:var(--faint);font:600 10px/1 ui-monospace,SFMono-Regular,Menlo,monospace;z-index:8;opacity:.45;letter-spacing:.02em}
+#dbgToggle.on{opacity:1;color:var(--amber);border-color:var(--amber-dim)}
+#dbg{position:absolute;left:8px;bottom:34px;width:min(210px,52vw);background:#0d1a20f0;border:1px solid var(--seam2);border-radius:8px;padding:6px 8px;font:11px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;color:#c9d8d8;z-index:8;display:none;pointer-events:none;backdrop-filter:blur(4px)}
+#dbg.on{display:block}
+#dbg div{white-space:nowrap}
+#dbg b{color:var(--amber)}
 canvas#c.drag{cursor:grabbing}
 #hint{
   position:absolute;left:14px;top:14px;display:flex;align-items:center;gap:9px;padding:8px 12px;
@@ -445,7 +451,7 @@ input[type=range]::-moz-range-thumb{width:11px;height:11px;border:3px solid var(
   </div>
   <h1 class="ts-title">Airline Empire</h1>
   <p class="ts-tag">Build your airline</p>
-  <p class="ts-build">build 2026-12-08 19:30</p>
+  <p class="ts-build">build 2026-12-09 09:09</p>
   <div class="ts-save" id="ts-save"></div>
   <div class="ts-actions">
     <button id="ts-continue" class="ts-btn primary">Continue</button>
@@ -506,6 +512,8 @@ input[type=range]::-moz-range-thumb{width:11px;height:11px;border:3px solid var(
         <div class="hpill"><span class="hlbl">Date</span><b id="p-day">—</b></div>
       </div>
       <div id="tip"></div>
+      <button id="dbgToggle" aria-label="Toggle debug readout">dbg</button>
+      <div id="dbg" aria-live="off"></div>
     </div>
     <aside id="panel">
       <nav id="tabs" aria-label="Airline panels"></nav>
@@ -522,7 +530,7 @@ const ART = {"A100":{"src":"data:image/webp;base64,UklGRtZbAABXRUJQVlA4WAoAAAAQA
 </script>
 <script>
 "use strict";
-window.BUILD = '2026-12-08 19:30';
+window.BUILD = '2026-12-09 09:09';
 try { console.log('Airline Empire build', window.BUILD); } catch(e){}
 /* ============================================================
    Contrail — airline tycoon on a real world map.
@@ -1243,6 +1251,7 @@ function frame(ts){
       cx.restore();
     }
   }
+  updateDebug(ts);
   requestAnimationFrame(frame);
 }
 
@@ -1250,6 +1259,56 @@ function frame(ts){
 let drag = null, pinch = null, gesturing = false;
 let lastViewChange = 0;
 const ptrs = new Map();
+/* ---- on-screen debug readout (toggled by the 'dbg' button) ---- */
+let debugOn = false;
+let debugFpsTs = 0, debugFpsFrames = 0, debugFps = 0;
+let debugPan = null; // {fx,fy,vx,vy} last pan deltas
+let lastGestureDebug = null; // lines shown after a gesture
+const dbgEl = document.getElementById('dbg');
+const dbgToggle = document.getElementById('dbgToggle');
+if (dbgToggle) dbgToggle.addEventListener('click', e => {
+  e.preventDefault(); e.stopPropagation();
+  debugOn = !debugOn;
+  dbgToggle.classList.toggle('on', debugOn);
+  if (dbgEl) dbgEl.classList.toggle('on', debugOn);
+  if (!debugOn && dbgEl) dbgEl.innerHTML = '';
+});
+function updateDebug(ts){
+  if (!debugOn || !dbgEl) return;
+  // fps
+  if (!debugFpsTs){ debugFpsTs = ts; debugFpsFrames = 0; }
+  debugFpsFrames++;
+  if (ts - debugFpsTs >= 500){
+    debugFps = Math.round(debugFpsFrames * 1000 / (ts - debugFpsTs));
+    debugFpsTs = ts; debugFpsFrames = 0;
+  }
+  const lines = [];
+  lines.push('zoom ' + view.z.toFixed(3));
+  lines.push('fps ' + (gesturing ? debugFps : (debugFps || '—')));
+  if (gesturing && pinch && ptrs.size >= 2){
+    const [p1,p2] = [...ptrs.values()];
+    const dist = Math.hypot(p1.x-p2.x, p1.y-p2.y);
+    const mid = {x:(p1.x+p2.x)/2, y:(p1.y+p2.y)/2};
+    const drift = Math.hypot(sx(pinch.anchor[0])-mid.x, sy(pinch.anchor[1])-mid.y);
+    lines.push('startZ ' + pinch.z.toFixed(3));
+    lines.push('endZ ' + view.z.toFixed(3));
+    lines.push('dist ' + dist.toFixed(1) + ' (start ' + pinch.dist.toFixed(1) + ')');
+    lines.push('factor ' + (dist/pinch.dist).toFixed(3));
+    lines.push('anchor drift ' + drift.toFixed(1) + ' px');
+  } else if (gesturing && drag){
+    lines.push('drag moved ' + (drag.moved ? 'yes' : 'no'));
+    if (debugPan){
+      lines.push('finger dx ' + debugPan.fx.toFixed(1) + ' dy ' + debugPan.fy.toFixed(1));
+      lines.push('view dx ' + debugPan.vx.toFixed(1) + ' dy ' + debugPan.vy.toFixed(1));
+    }
+  }
+  if (!gesturing){ debugPan = null; }
+  if (!gesturing && lastGestureDebug){
+    for (const l of lastGestureDebug) lines.push(l);
+  }
+  dbgEl.innerHTML = lines.map(l => '<div>'+l+'</div>').join('');
+}
+
 function hitTest(px,py){
   let best = -1, bd = 18;
   for (let i=0;i<N;i++){
@@ -1275,6 +1334,7 @@ function startMomentum(){
 let lastTap = 0;
 function cpos(e){ const r = cv.getBoundingClientRect(); return {x: e.clientX - r.left, y: e.clientY - r.top}; }
 cv.addEventListener('pointerdown', e=>{
+  e.preventDefault();
   try { cv.setPointerCapture(e.pointerId); } catch(err){}
   const _p = cpos(e);
   ptrs.set(e.pointerId, {x:_p.x, y:_p.y, t:performance.now()});
@@ -1282,7 +1342,8 @@ cv.addEventListener('pointerdown', e=>{
   lastViewChange = performance.now();
   stopMomentum();
   if (ptrs.size === 1){
-    drag = {x:_p.x, y:_p.y, moved:false, t:performance.now(), lx:_p.x, ly:_p.y};
+    drag = {x:_p.x, y:_p.y, moved:false, t:performance.now(), lx:_p.x, ly:_p.y,
+      startX:_p.x, startY:_p.y, startCx:view.cx, startCy:view.cy};
     velX = velY = 0;
     cv.classList.add('drag');
   } else {
@@ -1290,9 +1351,9 @@ cv.addEventListener('pointerdown', e=>{
     const [p1,p2] = [...ptrs.values()];
     const mid = {x:(p1.x+p2.x)/2, y:(p1.y+p2.y)/2};
     const dist = Math.max(10, Math.hypot(p1.x-p2.x, p1.y-p2.y));
-    pinch = {dist, mid, z:view.z, anchor: worldAt(mid.x, mid.y)};
+    pinch = {dist, mid, z:view.z, anchor: worldAt(mid.x, mid.y), startMid:mid};
   }
-});
+}, {passive:false});
 let moveScheduled = false;
 function scheduleMove(){
   if (moveScheduled) return;
@@ -1327,16 +1388,19 @@ function applyMove(){
       velX = dx * 16 / dt;
       velY = dy * 16 / dt;
       drag.t = now;
+      debugPan = {fx:dx, fy:dy, vx:(drag.startCx-view.cx)*sPx(), vy:(drag.startCy-view.cy)*sPx()};
       tip.style.display = 'none'; ui.hover = -1;
     }
     drag.lastX = p.x; drag.lastY = p.y;
   }
 }
 cv.addEventListener('pointermove', e=>{
+  if (ptrs.has(e.pointerId) || ptrs.size > 0) e.preventDefault();
   const events = (typeof e.getCoalescedEvents === 'function') ? e.getCoalescedEvents() : [e];
   for (const ev of events){
     if (!ptrs.has(ev.pointerId)){
-      const i = hitTest(ev.offsetX, ev.offsetY);
+      const _h = cpos(ev);
+      const i = hitTest(_h.x, _h.y);
       if (i !== ui.hover){
         ui.hover = i;
         if (i >= 0){
@@ -1347,16 +1411,17 @@ cv.addEventListener('pointermove', e=>{
         } else tip.style.display = 'none';
       }
       if (i >= 0){
-        tip.style.left = Math.min(W-200, ev.offsetX+14)+'px';
-        tip.style.top = Math.max(6, ev.offsetY-48)+'px';
+        tip.style.left = Math.min(W-200, _h.x+14)+'px';
+        tip.style.top = Math.max(6, _h.y-48)+'px';
       }
       continue;
     }
     const _q = cpos(ev); ptrs.set(ev.pointerId, {x:_q.x, y:_q.y, t:performance.now()});
   }
-  if (ptrs.size >= 1 && (drag || pinch)) scheduleMove();
-});
+  if (ptrs.size >= 1 && (drag || pinch)) { lastViewChange = performance.now(); scheduleMove(); }
+}, {passive:false});
 function endPtr(e){
+  if (e && e.preventDefault) e.preventDefault();
   lastViewChange = performance.now();
   const wasPinch = !!pinch;
   const wasDrag = drag && drag.moved;
@@ -1367,13 +1432,28 @@ function endPtr(e){
     const endWorld = worldAt(endMid.x, endMid.y);
     const startWorld = pinch.anchor;
     const factor = endDist / pinch.dist;
-    try { console.log('pinch end: startDist=' + pinch.dist.toFixed(1) + ' endDist=' + endDist.toFixed(1) + ' zoomFactor=' + factor.toFixed(3) + ' startWorld=[' + startWorld[0].toFixed(4) + ',' + startWorld[1].toFixed(4) + '] endWorld=[' + endWorld[0].toFixed(4) + ',' + endWorld[1].toFixed(4) + ']'); } catch(err){}
+    const drift = Math.hypot(sx(startWorld[0])-endMid.x, sy(startWorld[1])-endMid.y);
+    try { console.log('pinch end: startDist=' + pinch.dist.toFixed(1) + ' endDist=' + endDist.toFixed(1) + ' zoomFactor=' + factor.toFixed(3) + ' startWorld=[' + startWorld[0].toFixed(4) + ',' + startWorld[1].toFixed(4) + '] endWorld=[' + endWorld[0].toFixed(4) + ',' + endWorld[1].toFixed(4) + '] drift=' + drift.toFixed(1) + 'px'); } catch(err){}
+    lastGestureDebug = [
+      'LAST PINCH',
+      'startDist ' + pinch.dist.toFixed(1) + ' endDist ' + endDist.toFixed(1),
+      'factor ' + factor.toFixed(3),
+      'anchor drift ' + drift.toFixed(1) + ' px',
+      'startZ ' + pinch.z.toFixed(3) + ' endZ ' + view.z.toFixed(3)
+    ];
   }
   ptrs.delete(e.pointerId);
   cv.classList.remove('drag');
   if (ptrs.size === 0){ gesturing = false;
     pinch = null;
-    if (wasDrag && !wasPinch){ startMomentum(); }
+    if (wasDrag && !wasPinch){
+      startMomentum();
+      if (debugPan) lastGestureDebug = [
+        'LAST PAN',
+        'finger dx ' + debugPan.fx.toFixed(1) + ' dy ' + debugPan.fy.toFixed(1),
+        'view dx ' + debugPan.vx.toFixed(1) + ' dy ' + debugPan.vy.toFixed(1)
+      ];
+    }
     if (drag && !drag.moved && e.type === 'pointerup'){
       const now = performance.now();
       if (now - lastTap < 300){
@@ -1406,6 +1486,10 @@ cv.addEventListener('dblclick', e=>{ e.preventDefault(); zoomAt(e.offsetX, e.off
 document.getElementById('zin').onclick = ()=> zoomAt(W/2, H/2, 1.45);
 document.getElementById('zout').onclick = ()=> zoomAt(W/2, H/2, 1/1.45);
 document.getElementById('zhome').onclick = ()=> flyTo(mx(12), my(24), 1.15);
+
+/* prevent the page itself from scrolling/zooming during a map gesture */
+document.addEventListener('touchmove', e => { if (gesturing) e.preventDefault(); }, {passive:false});
+document.addEventListener('touchstart', e => { if (gesturing) e.preventDefault(); }, {passive:false});
 
 /* ---------------- route planning ---------------- */
 function pickAirport(i){
