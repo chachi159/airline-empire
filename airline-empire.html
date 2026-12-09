@@ -451,7 +451,7 @@ input[type=range]::-moz-range-thumb{width:11px;height:11px;border:3px solid var(
   </div>
   <h1 class="ts-title">Airline Empire</h1>
   <p class="ts-tag">Build your airline</p>
-  <p class="ts-build">build 2026-12-09 09:09</p>
+  <p class="ts-build">build 2026-12-09 09:30</p>
   <div class="ts-save" id="ts-save"></div>
   <div class="ts-actions">
     <button id="ts-continue" class="ts-btn primary">Continue</button>
@@ -530,7 +530,7 @@ const ART = {"A100":{"src":"data:image/webp;base64,UklGRtZbAABXRUJQVlA4WAoAAAAQA
 </script>
 <script>
 "use strict";
-window.BUILD = '2026-12-09 09:09';
+window.BUILD = '2026-12-09 09:30';
 try { console.log('Airline Empire build', window.BUILD); } catch(e){}
 /* ============================================================
    Contrail — airline tycoon on a real world map.
@@ -1158,6 +1158,7 @@ function aircraftPath(cx){
 }
 function frame(ts){
   const dt = Math.min(50, ts-lastFrame)/1000; lastFrame = ts;
+  if (fly && gesturing) fly = null;   // a new touch wins over an old animation
   if (fly){
     const k = clamp((ts-fly.t0)/fly.dur, 0, 1), e = 1-Math.pow(1-k,3);
     view.cx = fly.x0 + (fly.x1-fly.x0)*e;
@@ -1298,8 +1299,8 @@ function updateDebug(ts){
   } else if (gesturing && drag){
     lines.push('drag moved ' + (drag.moved ? 'yes' : 'no'));
     if (debugPan){
-      lines.push('finger dx ' + debugPan.fx.toFixed(1) + ' dy ' + debugPan.fy.toFixed(1));
-      lines.push('view dx ' + debugPan.vx.toFixed(1) + ' dy ' + debugPan.vy.toFixed(1));
+      lines.push('finger total dx ' + debugPan.fx.toFixed(1) + ' dy ' + debugPan.fy.toFixed(1));
+      lines.push('view total dx ' + debugPan.vx.toFixed(1) + ' dy ' + debugPan.vy.toFixed(1));
     }
   }
   if (!gesturing){ debugPan = null; }
@@ -1341,6 +1342,8 @@ cv.addEventListener('pointerdown', e=>{
   gesturing = true;
   lastViewChange = performance.now();
   stopMomentum();
+  fly = null;                       // a leftover fly-to must not drive the map
+  debugPan = {fx:0, fy:0, vx:0, vy:0};
   if (ptrs.size === 1){
     drag = {x:_p.x, y:_p.y, moved:false, t:performance.now(), lx:_p.x, ly:_p.y,
       startX:_p.x, startY:_p.y, startCx:view.cx, startCy:view.cy};
@@ -1388,7 +1391,9 @@ function applyMove(){
       velX = dx * 16 / dt;
       velY = dy * 16 / dt;
       drag.t = now;
-      debugPan = {fx:dx, fy:dy, vx:(drag.startCx-view.cx)*sPx(), vy:(drag.startCy-view.cy)*sPx()};
+      // both numbers are screen-space totals: finger vs how far the map moved
+      debugPan = {fx:p.x-drag.startX, fy:p.y-drag.startY,
+        vx:(drag.startCx-view.cx)*sPx(), vy:(view.cy-drag.startCy)*sPx()};
       tip.style.display = 'none'; ui.hover = -1;
     }
     drag.lastX = p.x; drag.lastY = p.y;
@@ -1429,9 +1434,15 @@ function endPtr(e){
     const [a,b] = [...ptrs.values()];
     const endDist = Math.hypot(a.x-b.x, a.y-b.y);
     const endMid = {x:(a.x+b.x)/2, y:(a.y+b.y)/2};
-    const endWorld = worldAt(endMid.x, endMid.y);
     const startWorld = pinch.anchor;
     const factor = endDist / pinch.dist;
+    // apply the last finger positions here so the drift number matches the screen
+    view.z = clamp(pinch.z * endDist / pinch.dist, 0.9, 16);
+    const sEnd = sPx();
+    view.cx = startWorld[0] - (endMid.x - W/2)/sEnd;
+    view.cy = startWorld[1] + (endMid.y - H/2)/sEnd;
+    clampView();
+    const endWorld = worldAt(endMid.x, endMid.y);
     const drift = Math.hypot(sx(startWorld[0])-endMid.x, sy(startWorld[1])-endMid.y);
     try { console.log('pinch end: startDist=' + pinch.dist.toFixed(1) + ' endDist=' + endDist.toFixed(1) + ' zoomFactor=' + factor.toFixed(3) + ' startWorld=[' + startWorld[0].toFixed(4) + ',' + startWorld[1].toFixed(4) + '] endWorld=[' + endWorld[0].toFixed(4) + ',' + endWorld[1].toFixed(4) + '] drift=' + drift.toFixed(1) + 'px'); } catch(err){}
     lastGestureDebug = [
@@ -1448,10 +1459,11 @@ function endPtr(e){
     pinch = null;
     if (wasDrag && !wasPinch){
       startMomentum();
-      if (debugPan) lastGestureDebug = [
+      // keep a pinch summary visible when the leftover finger did not move
+      if (debugPan && (Math.abs(debugPan.fx) > 1 || Math.abs(debugPan.fy) > 1)) lastGestureDebug = [
         'LAST PAN',
-        'finger dx ' + debugPan.fx.toFixed(1) + ' dy ' + debugPan.fy.toFixed(1),
-        'view dx ' + debugPan.vx.toFixed(1) + ' dy ' + debugPan.vy.toFixed(1)
+        'finger total dx ' + debugPan.fx.toFixed(1) + ' dy ' + debugPan.fy.toFixed(1),
+        'view total dx ' + debugPan.vx.toFixed(1) + ' dy ' + debugPan.vy.toFixed(1)
       ];
     }
     if (drag && !drag.moved && e.type === 'pointerup'){
@@ -1471,7 +1483,12 @@ function endPtr(e){
   } else if (ptrs.size === 1){
     pinch = null;
     const p = [...ptrs.values()][0];
-    drag = {x:p.x, y:p.y, moved:true, t:performance.now(), lx:p.x, ly:p.y};
+    // one finger is still down: start a fresh pan from this exact point so
+    // the delta is measured from the current touch, not the pinch start
+    drag = {x:p.x, y:p.y, moved:true, t:performance.now(), lx:p.x, ly:p.y,
+      lastX:p.x, lastY:p.y, startX:p.x, startY:p.y, startCx:view.cx, startCy:view.cy};
+    velX = velY = 0;                 // no stale inertia after a pinch
+    debugPan = {fx:0, fy:0, vx:0, vy:0};
   }
   if (wasPinch || wasDrag) staticDirty = true;
 }
