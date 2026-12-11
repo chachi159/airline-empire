@@ -28,3 +28,15 @@ Coastlines and borders are from Natural Earth: 1:50m land for the continents, 1:
 ## Status
 
 Built as a phone/tablet game. Desktop layouts are intentionally not supported.
+
+## Play
+
+https://chachi159.github.io/airline-empire/airline-empire.html
+
+## Contributing
+
+Ideas, bug reports and pull requests are welcome. Open an issue to start.
+
+## License
+
+MIT, see LICENSE.
